@@ -37,6 +37,9 @@ All notable changes to Featherweight are documented in this file.
   columns line up across pages, specks in the margins are dropped, and braces the
   OCR read for parentheses are put back.
 
+- Rust crate 0.3.2: `INT` or `EXT` joined to the place by a long dash is read as
+  a scene heading (Rust only; the TypeScript converter is unchanged).
+
 ## 0.1.3 - 2026-08-08
 
 - Keep adjacent conventional scene headings separate instead of merging a

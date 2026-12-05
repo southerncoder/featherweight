@@ -29,9 +29,10 @@ struct SceneNumberEvidence<'a> {
     number: String,
 }
 
-/// `/^(?:INT\.|EXT\.|INT\/EXT\.|I\/E\.|EST\.)/u`.
+/// `/^(?:INT\.|EXT\.|INT\/EXT\.|I\/E\.|EST\.)/u`, and, beyond the
+/// TypeScript reference, `INT` or `EXT` joined to the place by a long dash.
 static CONVENTIONAL_SCENE_HEADING: LazyLock<Regex> =
-    LazyLock::new(|| constant_regex(r"^(?:INT\.|EXT\.|INT/EXT\.|I/E\.|EST\.)"));
+    LazyLock::new(|| constant_regex(r"^(?:INT\.|EXT\.|INT/EXT\.|I/E\.|EST\.|(?:INT|EXT|INT/EXT)\s?[\u{2013}\u{2014}]\s?[A-Z0-9])"));
 /// `/^(?=.*\d)[A-Z0-9]+(?:[.-][A-Z0-9]+)*$/iu` without its lookahead, which
 /// [`is_plausible_scene_number`] checks by hand.
 static PLAUSIBLE_SCENE_NUMBER_SHAPE: LazyLock<Regex> =
@@ -272,6 +273,10 @@ mod tests {
     fn conventional_headings_are_prefix_matched() {
         assert!(CONVENTIONAL_SCENE_HEADING.is_match("INT/EXT. HOUSE"));
         assert!(CONVENTIONAL_SCENE_HEADING.is_match("EST. CITY"));
+        assert!(CONVENTIONAL_SCENE_HEADING.is_match("INT\u{2014}FARMHOUSE\u{2014}DAY"));
+        assert!(CONVENTIONAL_SCENE_HEADING.is_match("EXT \u{2013} ROAD"));
+        assert!(!CONVENTIONAL_SCENE_HEADING.is_match("INTERIOR"));
+        assert!(!CONVENTIONAL_SCENE_HEADING.is_match("EXT-RA"));
         assert!(!CONVENTIONAL_SCENE_HEADING.is_match("int. house"));
     }
 }
