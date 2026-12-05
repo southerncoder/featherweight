@@ -24,6 +24,13 @@ All notable changes to Featherweight are documented in this file.
   warnings, per-element source pages and user-facing `ImportError`s; no panics
   on malformed PDFs; optional `fountain`/`fdx` features; TypeScript declarations
   (`typescript` feature); `Character::split` and `StyledText::plain_text`.
+- Rust crate 0.3.0: read scanned PDFs through the invisible text layer an OCR
+  tool added (Acrobat Paper Capture and the like). Such pages are no longer
+  reported as needing OCR; `PdfInspection::ocr_text_pages` lists them and an
+  `ocr-text-layer` warning says their words are the OCR's. Word widths are
+  refitted to the page's typewriter pitch so OCR words join into lines, and the
+  OCR font's style flags are ignored. pdf-inspector moves to 1.27.2 (vendored
+  with one option added; see `rust/vendor/pdf-inspector/VENDORED.md`).
 
 ## 0.1.3 - 2026-08-08
 

@@ -1,17 +1,19 @@
 [workspace]
 resolver = "2"
 members = ["crates/featherweight"]
+exclude = ["vendor/pdf-inspector"]
 
 [workspace.package]
 edition = "2024"
 license = "MIT"
-version = "0.2.0"
+version = "0.3.0"
 rust-version = "1.88"
 
 [workspace.dependencies]
 regex = "1"
-# Pinned to the build behind @firecrawl/pdf-inspector@1.11.2 (the TS reference) for extraction parity.
-pdf-inspector = { version = "=0.1.7", default-features = false }
+# pdf-inspector 1.27.2, vendored with one addition (PositionOptions::include_invisible,
+# for OCR text layers); see vendor/pdf-inspector/VENDORED.md.
+pdf-inspector = { path = "vendor/pdf-inspector", version = "=1.27.2", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"

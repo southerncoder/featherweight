@@ -93,9 +93,14 @@ inspection: PdfInspection,
  */
 warnings: Array<ImportWarning>, };
 
-export type PdfInspection = { pageCount: number, pagesNeedingOcr: Array<number>, };
+export type PdfInspection = { pageCount: number, pagesNeedingOcr: Array<number>, 
+/**
+ * Scanned pages read from the invisible text layer an OCR tool added:
+ * their words are the OCR's, misreadings included. 0-based, ascending.
+ */
+ocrTextPages: Array<number>, };
 
-export type ImportWarning = { "type": "pages-need-ocr", pages: Array<number>, };
+export type ImportWarning = { "type": "pages-need-ocr", pages: Array<number>, } | { "type": "ocr-text-layer", pages: Array<number>, };
 
 export type ImportError = { code: ImportErrorCode, message: string, };
 

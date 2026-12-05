@@ -1237,7 +1237,8 @@
   },
   "inspection": {
     "pageCount": 5,
-    "pagesNeedingOcr": []
+    "pagesNeedingOcr": [],
+    "ocrTextPages": []
   },
   "warnings": []
 }

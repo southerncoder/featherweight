@@ -48,6 +48,11 @@ pub enum ImportWarning {
     /// their content is missing from the document. `pages` are 0-based page
     /// indexes in ascending order; add 1 for page numbers shown to users.
     PagesNeedOcr { pages: Vec<usize> },
+    /// These scanned pages were read from the text layer an OCR tool added, so
+    /// their words are the OCR's: expect misreadings, such as a character's
+    /// name spelled more than one way. No styling is kept from them. `pages`
+    /// are 0-based page indexes in ascending order.
+    OcrTextLayer { pages: Vec<usize> },
 }
 
 /// Options for [`import_screenplay_with`].
@@ -165,11 +170,15 @@ fn run_import(pdf_bytes: &[u8], options: &ImportOptions<'_>, batch_pages: usize)
 
     report(Phase::Recognizing, 0, 1)?;
     let document = recognize_normalized_text_with_pages(&normalized_text);
-    let warnings = if ocr.is_empty() {
-        Vec::new()
-    } else {
-        vec![ImportWarning::PagesNeedOcr { pages: ocr }]
-    };
+    let mut warnings = Vec::new();
+    if !ocr.is_empty() {
+        warnings.push(ImportWarning::PagesNeedOcr { pages: ocr });
+    }
+    if !inspection.ocr_text_pages.is_empty() {
+        warnings.push(ImportWarning::OcrTextLayer {
+            pages: inspection.ocr_text_pages.clone(),
+        });
+    }
 
     Ok(Import {
         document,
