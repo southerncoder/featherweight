@@ -32,6 +32,11 @@ All notable changes to Featherweight are documented in this file.
   OCR font's style flags are ignored. pdf-inspector moves to 1.27.2 (vendored
   with one option added; see `rust/vendor/pdf-inspector/VENDORED.md`).
 
+- Rust crate 0.3.1: scanned pages keep their layout. Double spaces after a
+  sentence no longer split a line, each page is shifted to a common margin so
+  columns line up across pages, specks in the margins are dropped, and braces the
+  OCR read for parentheses are put back.
+
 ## 0.1.3 - 2026-08-08
 
 - Keep adjacent conventional scene headings separate instead of merging a

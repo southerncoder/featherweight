@@ -2,6 +2,7 @@
 //!
 //! Uses the `pdf-inspector` crate the TypeScript port reaches through its napi
 //! binding, pinned to the same build, so extracted items match exactly.
+use std::collections::BTreeMap;
 use std::collections::HashSet;
 
 use pdf_inspector::TextItem;
@@ -140,9 +141,13 @@ pub fn extract_positioned_pdf_text(
     hidden.items.retain(|item| recovered.contains(&item.page_index));
     for &page in &recovered {
         fit_monospace_widths(&mut hidden.items, page);
+        drop_margin_specks(&mut hidden.items, page);
     }
+    align_page_margins(&mut hidden.items);
     for item in &mut hidden.items {
         item.style = PositionedTextStyle::default();
+        // OCR reads parentheses as braces, which would leave a parenthetical open.
+        item.text = item.text.replace('{', "(").replace('}', ")");
     }
     positioned.items.retain(|item| !recovered.contains(&item.page_index));
     positioned
@@ -159,6 +164,13 @@ pub fn extract_positioned_pdf_text(
 
 /// Fewest word pairs a page needs before its character pitch is trusted.
 const MIN_PITCH_SAMPLES: usize = 8;
+
+/// The widest gap, in characters, still inside a typed line: two spaces after a
+/// sentence, with room for the OCR's jitter.
+const MAX_WORD_GAP_PITCHES: f64 = 2.5;
+
+/// The longest text still taken for a speck when it stands in a margin.
+const MAX_SPECK_CHARS: usize = 3;
 
 /// Size the words of one OCR page from its character pitch.
 ///
@@ -205,6 +217,127 @@ fn fit_monospace_widths(items: &mut [PositionedTextItem], page_index: usize) {
         let visible = item.text.trim_end().chars().count();
         if visible > 0 {
             item.bounds.width = visible as f64 * pitch;
+        }
+    }
+    for pair in on_page.windows(2) {
+        let (left, right) = (&items[pair[0]], &items[pair[1]]);
+        let same_line = (left.bounds.y - right.bounds.y).abs() < left.font.size / 4.0;
+        let gap = right.bounds.x - (left.bounds.x + left.bounds.width);
+        if same_line && gap > pitch && gap <= pitch * MAX_WORD_GAP_PITCHES {
+            let width = right.bounds.x - left.bounds.x - pitch;
+            items[pair[0]].bounds.width = width;
+        }
+    }
+}
+
+/// Specks a scan leaves in the margins (punch holes, revision marks, scene
+/// numbers) are a few characters well outside the column the page's words
+/// stand in. Left in, they read as character cues and take the next speech.
+fn drop_margin_specks(items: &mut Vec<PositionedTextItem>, page_index: usize) {
+    let visible = |item: &PositionedTextItem| item.text.trim().chars().count();
+    let words = items
+        .iter()
+        .filter(|item| item.page_index == page_index && visible(item) > MAX_SPECK_CHARS);
+    let (left, right) = words.fold((f64::INFINITY, f64::NEG_INFINITY), |(left, right), item| {
+        (left.min(item.bounds.x), right.max(item.bounds.x + item.bounds.width))
+    });
+    if left > right {
+        return;
+    }
+    items.retain(|item| {
+        let margin = item.font.size;
+        item.page_index != page_index
+            || visible(item) > MAX_SPECK_CHARS
+            || (item.bounds.x + item.bounds.width >= left - margin && item.bounds.x <= right + margin)
+    });
+}
+
+/// Where the action column of every scanned page is moved to: a screenplay's
+/// usual 1.5 inch left margin. A fixed place keeps pages read in separate
+/// batches in line with each other.
+const ACTION_MARGIN: i64 = 108;
+
+/// The farthest a page is moved to meet the others. Less than the distance from
+/// the action column to the dialogue column, so one is never taken for another.
+const MAX_PAGE_SHIFT: i64 = 60;
+
+/// How close, in points, two line starts are to count as the same column.
+const COLUMN_SPREAD: i64 = 7;
+
+/// A scan places each page a little differently on the glass, while the columns
+/// tell action, dialogue and character cues apart. Each page is shifted to where
+/// its line starts best match every page's, then all of them to one margin.
+fn align_page_margins(items: &mut [PositionedTextItem]) {
+    let mut order: Vec<usize> = (0..items.len()).collect();
+    order.sort_by(|&a, &b| {
+        let (left, right) = (&items[a], &items[b]);
+        left.page_index
+            .cmp(&right.page_index)
+            .then(right.bounds.y.total_cmp(&left.bounds.y))
+    });
+    let mut starts: BTreeMap<usize, Vec<i64>> = BTreeMap::new();
+    let mut line: Option<(usize, f64, f64)> = None;
+    for &index in &order {
+        let item = &items[index];
+        match &mut line {
+            Some((page, y, x)) if *page == item.page_index && (*y - item.bounds.y).abs() < item.font.size / 4.0 => {
+                *x = x.min(item.bounds.x);
+            }
+            _ => {
+                if let Some((page, _, x)) = line {
+                    starts.entry(page).or_default().push(x.round() as i64);
+                }
+                line = Some((item.page_index, item.bounds.y, item.bounds.x));
+            }
+        }
+    }
+    if let Some((page, _, x)) = line {
+        starts.entry(page).or_default().push(x.round() as i64);
+    }
+
+    // The page with the most lines sets the columns; each other page is fitted
+    // to those placed before it, so no page is ever matched against itself.
+    let mut by_lines: Vec<(&usize, &Vec<i64>)> = starts.iter().collect();
+    by_lines.sort_by_key(|&(&page, lines)| (std::cmp::Reverse(lines.len()), page));
+    let mut shifts: BTreeMap<usize, i64> = BTreeMap::new();
+    let mut columns: BTreeMap<i64, i64> = BTreeMap::new();
+    for (&page, lines) in by_lines {
+        let score = |shift: i64| -> i64 {
+            lines
+                .iter()
+                .map(|&x| columns.get(&(x + shift)).copied().unwrap_or(0))
+                .sum()
+        };
+        let shift = (-MAX_PAGE_SHIFT..=MAX_PAGE_SHIFT)
+            .max_by_key(|&shift| (score(shift), -shift.abs()))
+            .unwrap_or(0);
+        shifts.insert(page, shift);
+        add_columns(&mut columns, lines, shift);
+    }
+
+    let strongest = columns.values().copied().max().unwrap_or(0);
+    let Some(action) = columns
+        .iter()
+        .find(|&(&x, &weight)| {
+            weight * 4 >= strongest
+                && (x - COLUMN_SPREAD..=x + COLUMN_SPREAD)
+                    .all(|near| columns.get(&near).copied().unwrap_or(0) <= weight)
+        })
+        .map(|(&x, _)| x)
+    else {
+        return;
+    };
+    for item in items {
+        let shift = shifts.get(&item.page_index).copied().unwrap_or(0);
+        item.bounds.x += (shift + ACTION_MARGIN - action) as f64;
+    }
+}
+
+/// Counts a page's shifted line starts at and near each x.
+fn add_columns(columns: &mut BTreeMap<i64, i64>, lines: &[i64], shift: i64) {
+    for &x in lines {
+        for offset in -COLUMN_SPREAD..=COLUMN_SPREAD {
+            *columns.entry(x + shift + offset).or_default() += COLUMN_SPREAD + 1 - offset.abs();
         }
     }
 }
@@ -332,5 +465,55 @@ mod tests {
         );
         fit_monospace_widths(&mut items, 0);
         assert_eq!(items[0].bounds.width, 24.0);
+    }
+
+    #[test]
+    fn a_double_space_after_a_sentence_stays_one_line() {
+        let mut items = typed_line(
+            0,
+            "Camera tracks down a snow-covered New York City street. ",
+            0.0,
+            693.0,
+        );
+        items.extend(typed_line(0, "He moved.  She stood still among them. ", 0.0, 681.0));
+        items.retain(|item| item.text != " ");
+        fit_monospace_widths(&mut items, 0);
+        for pair in items.windows(2).filter(|pair| pair[0].bounds.y == pair[1].bounds.y) {
+            let gap = pair[1].bounds.x - (pair[0].bounds.x + pair[0].bounds.width);
+            assert!(gap <= pair[0].font.size, "gap after {:?} was {gap}", pair[0].text);
+        }
+    }
+
+    #[test]
+    fn specks_in_the_margins_are_dropped() {
+        let mut items = typed_line(0, "BUTTERCUP stands immobile among her subjects. ", 0.0, 693.0);
+        let kept = items.len();
+        items.push(word(0, "C ", -160.0, 690.0));
+        items.push(word(0, "4 ", 425.0, 693.0));
+        drop_margin_specks(&mut items, 0);
+        assert_eq!(items.len(), kept);
+    }
+
+    #[test]
+    fn pages_scanned_off_centre_are_brought_into_line() {
+        let mut items = Vec::new();
+        for (page, origin) in [(0, -444.0), (1, -408.0), (2, -460.0)] {
+            for row in 0..6 {
+                items.push(word(page, "Action ", origin, 700.0 - 12.0 * row as f64));
+            }
+            for row in 6..9 {
+                items.push(word(page, "Spoken ", origin + 74.0, 700.0 - 12.0 * row as f64));
+            }
+        }
+        align_page_margins(&mut items);
+        for item in &items {
+            let column = if item.text == "Action " { 108.0 } else { 182.0 };
+            assert!(
+                (item.bounds.x - column).abs() <= 2.0,
+                "{} at {}",
+                item.text,
+                item.bounds.x
+            );
+        }
     }
 }
